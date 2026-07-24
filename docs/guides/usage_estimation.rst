@@ -50,10 +50,31 @@ has the same precedence as the argument to :meth:`~.EstimatorV2.run`:
 
 .. code-block:: python
 
-    estimator_estimate = estimator.estimate_usage(
-        [(isa_estimator_circuit, isa_observables, parameter_values)],
-        precision=0.02,
-    )
+    from qiskit import QuantumCircuit
+    from qiskit.quantum_info import SparsePauliOp
+    from qiskit.transpiler import generate_preset_pass_manager
+    from qiskit_ibm_runtime import EstimatorV2, QiskitRuntimeService
+
+    service = QiskitRuntimeService()
+    backend = service.least_busy(operational=True, simulator=False)
+
+    circuit = QuantumCircuit(2)
+    circuit.h(0)
+    circuit.cx(0, 1)
+    observable = SparsePauliOp("ZZ")
+
+    pass_manager = generate_preset_pass_manager(backend=backend, optimization_level=1)
+    isa_circuit = pass_manager.run(circuit)
+    isa_observable = observable.apply_layout(isa_circuit.layout)
+
+    estimator = EstimatorV2(mode=backend)
+    pubs = [(isa_circuit, isa_observable)]
+    estimate = estimator.estimate_usage(pubs, precision=0.02)
+
+    print(f"Estimated QPU usage: {estimate.quantum_seconds:.3f} seconds")
+
+    # Submit later using exactly the workload that was estimated.
+    job = estimator.run(pubs, precision=0.02)
 
 The estimate accounts for workload broadcasting, shot or precision resolution, and Estimator grouping
 of qubit-wise commuting observables. The ``breakdown`` exposes the estimated number of circuit
@@ -112,8 +133,10 @@ The estimator implements the `workload-usage approximation
 The detailed path estimates circuit copies against the backend target and uses its instruction
 durations. The overhead is approximately two seconds per logical job. The execution count includes
 the circuits created after workload broadcasting and their shots. If detailed instruction durations
-are not available, the estimator can use the IBM quick approximation,
-``2 + 0.00035 * executions``, and records the fallback in the result.
+are not available and no custom repetition delay is configured, the estimator can use the IBM quick
+approximation, ``2 + 0.00035 * executions``, and records the fallback in the result. With a custom
+repetition delay, the literal quick formula does not apply; the fallback instead combines the selected
+delay with a 0.0001-second typical circuit-duration allowance per execution and reports that assumption.
 
 This value is necessarily approximate. The service can split a primitive job into multiple
 sub-jobs, each with its own overhead. Advanced error mitigation such as probabilistic error

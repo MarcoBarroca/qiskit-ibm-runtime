@@ -154,6 +154,17 @@ class TestUsageEstimation(IBMTestCase):
         self.assertEqual(circuit, original)
         self.assertEqual(circuit.parameters, original.parameters)
 
+    def test_sampler_parameterless_circuit_broadcasting(self):
+        """Sampler counts shaped empty bindings for a parameterless circuit."""
+        circuit = QuantumCircuit(1, 1)
+        circuit.measure(0, 0)
+
+        estimate = estimate_sampler_usage(
+            [(circuit, [(), (), ()])], _Backend(), _options(), shots=10
+        )
+
+        self.assertEqual(estimate.breakdown.circuit_executions, 30)
+
     def test_sampler_shot_and_twirling_precedence(self):
         """PUB and run shots are preserved while twirling can override Runtime defaults."""
         circuit = QuantumCircuit(1, 1)
@@ -359,7 +370,11 @@ class TestUsageEstimation(IBMTestCase):
         circuit.x(0)
         circuit.measure(0, 0)
 
-        estimate = estimate_sampler_usage([circuit], _Backend(with_durations=False), _options())
+        estimate = estimate_sampler_usage(
+            [circuit],
+            _Backend(with_durations=False),
+            _options(execution={"init_qubits": True}),
+        )
 
         self.assertEqual(estimate.breakdown.circuit_executions, 10)
         self.assertAlmostEqual(estimate.breakdown.circuit_seconds, 0.00345)
@@ -369,17 +384,31 @@ class TestUsageEstimation(IBMTestCase):
         self.assertEqual(estimate.confidence, "low")
         self.assertTrue(any("quick workload formula" in warning for warning in estimate.warnings))
 
-    def test_quick_formula_preserves_large_custom_rep_delay(self):
-        """A custom repetition delay is never dropped without detailed durations."""
+    def test_quick_fallback_uses_custom_rep_delay(self):
+        """Custom repetition delays replace the quick formula's typical delay allowance."""
         circuit = QuantumCircuit(1, 1)
         circuit.measure(0, 0)
-        options = _options(execution={"init_qubits": True, "rep_delay": 1.0})
 
-        estimate = estimate_sampler_usage([circuit], _Backend(with_durations=False), options)
+        for rep_delay, expected_rep_seconds, expected_total in (
+            (0.0, 0.0, 2.001),
+            (10e-6, 100e-6, 2.0011),
+            (1.0, 10.0, 12.001),
+        ):
+            with self.subTest(rep_delay=rep_delay):
+                options = _options(execution={"init_qubits": True, "rep_delay": rep_delay})
+                estimate = estimate_sampler_usage(
+                    [circuit], _Backend(with_durations=False), options
+                )
 
-        self.assertAlmostEqual(estimate.breakdown.rep_delay_seconds, 10.0)
-        self.assertGreaterEqual(estimate.quantum_seconds, 12.0)
-        self.assertTrue(any("preserved in full" in warning for warning in estimate.warnings))
+                self.assertAlmostEqual(estimate.breakdown.circuit_seconds, 0.001)
+                self.assertAlmostEqual(estimate.breakdown.rep_delay_seconds, expected_rep_seconds)
+                self.assertAlmostEqual(estimate.quantum_seconds, expected_total)
+                self.assertTrue(
+                    any(
+                        "excludes custom repetition delays" in warning
+                        for warning in estimate.warnings
+                    )
+                )
 
     def test_bounded_control_flow_uses_quick_formula(self):
         """Bounded dynamic circuits fall back instead of leaking a duration error."""
@@ -388,7 +417,9 @@ class TestUsageEstimation(IBMTestCase):
         with circuit.if_test((circuit.clbits[0], True)):
             circuit.x(0)
 
-        estimate = estimate_sampler_usage([circuit], _Backend(), _options())
+        estimate = estimate_sampler_usage(
+            [circuit], _Backend(), _options(execution={"init_qubits": True})
+        )
 
         self.assertEqual(estimate.confidence, "low")
         self.assertTrue(any("quick workload formula" in warning for warning in estimate.warnings))

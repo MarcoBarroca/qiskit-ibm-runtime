@@ -41,6 +41,7 @@ EstimateConfidence = Literal["high", "medium", "low"]
 
 _JOB_OVERHEAD_SECONDS = 2.0
 _QUICK_SECONDS_PER_EXECUTION = 0.00035
+_QUICK_CIRCUIT_SECONDS_PER_EXECUTION = 0.0001
 _MISSING = object()
 _CONFIDENCE_RANK = {"low": 0, "medium": 1, "high": 2}
 
@@ -429,23 +430,45 @@ def _estimate_groups(
             rep_delay = _rep_delay(options, backend) if executions else 0.0
         except (AttributeError, TypeError, ValueError):
             rep_delay = None
-        if rep_delay is None:
+        custom_rep_delay = _custom_rep_delay(options)
+        if custom_rep_delay is not None:
+            circuit_seconds = _QUICK_CIRCUIT_SECONDS_PER_EXECUTION * executions
+            rep_delay_seconds = custom_rep_delay * executions
+            assumptions.append(
+                "Detailed circuit durations were unavailable; the custom repetition delay was "
+                "added to an assumed 0.0001-second circuit contribution per execution."
+            )
+            warnings.append(
+                "The documented 0.00035-second quick formula excludes custom repetition delays; "
+                "its typical 0.00025-second delay component was replaced by the selected value."
+            )
+        elif rep_delay is None:
             circuit_seconds = _QUICK_SECONDS_PER_EXECUTION * executions
             rep_delay_seconds = 0.0
         else:
-            # The documented quick constant already includes a typical repetition delay.
-            # Allocate the known delay into its own breakdown component without counting it twice.
+            # The aggregate quick allowance already includes a typical repetition delay. Allocate
+            # the backend default into the breakdown without changing the documented total.
             circuit_seconds = max(0.0, _QUICK_SECONDS_PER_EXECUTION - rep_delay) * executions
             rep_delay_seconds = rep_delay * executions
         confidence = "low"
-        assumptions.append(
-            "The quick estimate of 0.00035 seconds per shot-level circuit execution is used."
-        )
-        warnings.append(
-            "Detailed backend durations were unavailable; the quick workload formula was used "
-            f"({type(exc).__name__}: {exc})."
-        )
-        if rep_delay is not None and rep_delay > _QUICK_SECONDS_PER_EXECUTION:
+        if custom_rep_delay is None:
+            assumptions.append(
+                "The quick estimate of 0.00035 seconds per shot-level circuit execution is used."
+            )
+            warnings.append(
+                "Detailed backend durations were unavailable; the quick workload formula was "
+                f"used ({type(exc).__name__}: {exc})."
+            )
+        else:
+            warnings.append(
+                "Detailed backend durations were unavailable; a typical circuit-duration "
+                f"fallback was used ({type(exc).__name__}: {exc})."
+            )
+        if (
+            custom_rep_delay is None
+            and rep_delay is not None
+            and rep_delay > _QUICK_SECONDS_PER_EXECUTION
+        ):
             warnings.append(
                 "The selected repetition delay exceeds the quick-formula allowance and was "
                 "preserved in full."
@@ -475,7 +498,7 @@ def _sampler_circuits(pub: SamplerPub) -> list[QuantumCircuit]:
     """Return one copied, bound circuit for every Sampler parameter value set."""
     circuit = pub.circuit
     if not circuit.parameters:
-        return [circuit.copy()]
+        return [circuit.copy() for _ in range(pub.parameter_values.size)]
     values = np.asarray(pub.parameter_values.as_array(circuit.parameters), dtype=float)
     values = values.reshape((-1, len(circuit.parameters)))
     return [
@@ -588,6 +611,14 @@ def _rep_delay(options: Any, backend: Any) -> float:
         rep_delay = getattr(backend, "default_rep_delay", _MISSING)
     if rep_delay is _MISSING or rep_delay is None:
         raise ValueError("The backend default repetition delay is unavailable.")
+    return _duration_seconds(rep_delay, "Repetition delay")
+
+
+def _custom_rep_delay(options: Any) -> float | None:
+    """Return the explicitly configured repetition delay, if one is present."""
+    rep_delay = _option(options, "execution", "rep_delay", default=_MISSING)
+    if rep_delay is _MISSING or rep_delay is None:
+        return None
     return _duration_seconds(rep_delay, "Repetition delay")
 
 

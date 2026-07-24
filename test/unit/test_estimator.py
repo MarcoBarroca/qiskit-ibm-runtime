@@ -27,6 +27,8 @@ from qiskit_ibm_runtime.fake_provider import FakeSherbrooke
 from ..ibm_test_case import IBMTestCase
 from ..utils import (
     get_mocked_backend,
+    get_mocked_batch,
+    get_mocked_session,
     get_primitive_inputs,
     get_transpiled_circuit,
     remap_observables,
@@ -102,6 +104,24 @@ class TestEstimatorV2(IBMTestCase):
 
         estimate_usage.assert_not_called()
         backend.service._run.assert_not_called()
+
+    def test_estimate_usage_computes_locally_without_submission(self):
+        """A complete local estimate never enters job or execution-mode submission paths."""
+        backend = get_mocked_backend()
+        estimator = EstimatorV2(mode=backend)
+        pubs = get_primitive_inputs(estimator, backend=backend)["pubs"]
+
+        for mode in (backend, get_mocked_batch(backend), get_mocked_session(backend)):
+            with self.subTest(mode=type(mode).__name__):
+                estimate = EstimatorV2(mode=mode, options={"resilience_level": 0}).estimate_usage(
+                    pubs, precision=0.5
+                )
+
+                self.assertGreater(estimate.quantum_seconds, 0)
+                if mode is not backend:
+                    mode._run.assert_not_called()
+                backend.service._run.assert_not_called()
+                backend.service._get_api_client.return_value.create_session.assert_not_called()
 
     def test_unsupported_values_for_estimator_options(self):
         """Test exception when options levels are not supported."""

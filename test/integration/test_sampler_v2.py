@@ -100,6 +100,10 @@ class TestSampler(IBMIntegrationTestCase):
         for value in comparison.values():
             self.assertIsInstance(value, (float, int))
             self.assertGreaterEqual(value, 0)
+        print(
+            "QPU usage comparison (seconds): "
+            + ", ".join(f"{name}={value:.6f}" for name, value in comparison.items())
+        )
 
     @run_configured_sampler_implementations
     def test_sampler_run(self, sampler_cls):
