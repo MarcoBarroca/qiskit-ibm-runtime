@@ -22,7 +22,7 @@ from qiskit.primitives.containers.estimator_pub import EstimatorPub
 
 from .base_primitive import BasePrimitiveV2
 from .options.estimator_options import EstimatorOptions
-from .usage_estimation import estimate_estimator_usage
+from .usage_estimation import _estimation_options, estimate_estimator_usage
 from .utils import validate_estimator_pubs
 from .utils.deprecation import issue_deprecation_msg
 
@@ -168,7 +168,8 @@ class EstimatorV2(BasePrimitiveV2[EstimatorOptions], Estimator, BaseEstimatorV2)
                 invalid, or the workload cannot be estimated.
         """
         coerced_pubs = self._coerce_pubs(pubs, precision)
-        options = self._validate_estimation_inputs(coerced_pubs)
+        primitive_options, runtime_options, _ = self._prepare_inputs(coerced_pubs)
+        options = _estimation_options(primitive_options, runtime_options)
         return estimate_estimator_usage(coerced_pubs, self._backend, options)
 
     @staticmethod

@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import asdict, replace
-from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from qiskit.providers.backend import BackendV2
 
@@ -137,10 +137,8 @@ class BasePrimitiveV2(ABC, Generic[OptionsT]):
         from .qiskit_runtime_service import QiskitRuntimeService
 
         primitive_inputs = {"pubs": pubs}
-        primitive_options, runtime_options = self._resolve_options()
+        primitive_options, runtime_options, calibration_id = self._prepare_inputs(pubs)
         primitive_inputs.update(primitive_options)
-
-        calibration_id = self._validate_pubs(pubs)
 
         logger.info("Submitting job using options %s", primitive_options)
 
@@ -182,28 +180,20 @@ class BasePrimitiveV2(ABC, Generic[OptionsT]):
             calibration_id=calibration_id,
         )
 
-    def _resolve_options(self) -> tuple[dict, dict]:
-        """Resolve primitive and runtime options exactly as for submission."""
+    def _prepare_inputs(
+        self, pubs: list[EstimatorPub] | list[SamplerPub]
+    ) -> tuple[dict, dict, str | None]:
+        """Resolve options and validate PUBs without submitting a workload.
+
+        Returns:
+            Primitive options, runtime options, and the backend calibration identifier.
+        """
         options_dict = asdict(self.options)
         self._validate_options(options_dict)
-        return (
-            self._options_class._get_program_inputs(options_dict),
-            self._options_class._get_runtime_options(options_dict),
-        )
-
-    def _validate_estimation_inputs(
-        self, pubs: list[EstimatorPub] | list[SamplerPub]
-    ) -> dict[str, Any]:
-        """Validate estimation inputs and return submission-resolved primitive options."""
-        primitive_options, runtime_options = self._resolve_options()
-        self._validate_pubs(pubs)
-
-        estimation_options = dict(primitive_options.get("options", {}))
-        if "resilience_level" in primitive_options:
-            estimation_options["resilience_level"] = primitive_options["resilience_level"]
-        if image := runtime_options.get("image"):
-            estimation_options["image"] = image
-        return estimation_options
+        primitive_options = self._options_class._get_program_inputs(options_dict)
+        runtime_options = self._options_class._get_runtime_options(options_dict)
+        calibration_id = self._validate_pubs(pubs)
+        return primitive_options, runtime_options, calibration_id
 
     def _validate_pubs(self, pubs: list[EstimatorPub] | list[SamplerPub]) -> str | None:
         """Validate PUBs against primitive and backend constraints.

@@ -742,6 +742,18 @@ def _option(options: Any, *path: str, default: Any) -> Any:
     return value
 
 
+def _estimation_options(
+    primitive_options: Mapping[str, Any], runtime_options: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Convert prepared submission options into estimation-engine options."""
+    options = dict(primitive_options.get("options", {}))
+    if "resilience_level" in primitive_options:
+        options["resilience_level"] = primitive_options["resilience_level"]
+    if image := runtime_options.get("image"):
+        options["image"] = image
+    return options
+
+
 def _validate_mode(mode: str) -> None:
     if mode not in {"job", "batch", "session"}:
         raise ValueError("mode must be 'job', 'batch', or 'session'.")

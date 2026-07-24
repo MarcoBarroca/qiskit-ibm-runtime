@@ -22,7 +22,7 @@ from qiskit.primitives.containers.sampler_pub import SamplerPub
 
 from .base_primitive import BasePrimitiveV2
 from .options import SamplerOptions
-from .usage_estimation import estimate_sampler_usage
+from .usage_estimation import _estimation_options, estimate_sampler_usage
 from .utils import validate_classical_registers
 from .utils.deprecation import issue_deprecation_msg
 
@@ -130,7 +130,8 @@ class SamplerV2(BasePrimitiveV2[SamplerOptions], Sampler, BaseSamplerV2):
             ValueError: Invalid arguments are given or the workload cannot be estimated.
         """
         coerced_pubs = self._coerce_pubs(pubs, shots)
-        options = self._validate_estimation_inputs(coerced_pubs)
+        primitive_options, runtime_options, _ = self._prepare_inputs(coerced_pubs)
+        options = _estimation_options(primitive_options, runtime_options)
         return estimate_sampler_usage(coerced_pubs, self._backend, options)
 
     @staticmethod
