@@ -8,7 +8,7 @@ coerces and validates the same primitive unified blocs (PUBs) as :meth:`~.Sample
 
 The result is a frozen :class:`~.UsageEstimate`. Its ``quantum_seconds`` value is an approximate
 measure of QPU usage, not a price. Converting QPU seconds to a monetary cost depends on your plan,
-instance, and current pricing and is outside the scope of this API.
+instance, and current pricing.
 
 Estimate a job
 --------------
