@@ -8,6 +8,7 @@
    :maxdepth: 1
 
    runtime_service
+   usage_estimation
    quantum_program
    noise_learner
    noise_learner_v3

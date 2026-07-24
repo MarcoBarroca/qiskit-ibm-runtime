@@ -12,7 +12,7 @@
 
 """Tests for sampler class."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch, sentinel
 
 import numpy as np
 from ddt import data, ddt, named_data, unpack
@@ -29,7 +29,7 @@ from qiskit_ibm_runtime import IBMInputValueError, SamplerOptions, SamplerV2, Se
 from qiskit_ibm_runtime.fake_provider import FakeCusco, FakeFractionalBackend, FakeSherbrooke
 
 from ..ibm_test_case import IBMTestCase
-from ..utils import get_mocked_backend, transpile_pubs
+from ..utils import get_mocked_backend, get_mocked_batch, get_mocked_session, transpile_pubs
 from .mock.fake_api_backend import FakeApiBackendSpecs
 from .mock.fake_runtime_service import FakeRuntimeService
 
@@ -88,6 +88,79 @@ class TestSamplerV2(IBMTestCase):
             a_pub_param_values = param_values_array[0] if param_values_array else param_values_array
             np.testing.assert_allclose(a_pub_param_values, an_input_params)
 
+    def test_estimate_usage_coerces_without_submitting(self):
+        """Usage estimation coerces inputs without submitting a runtime job."""
+        backend = get_mocked_backend()
+        sampler = SamplerV2(
+            mode=backend,
+            options={
+                "default_shots": 321,
+                "experimental": {"image": "example/custom:latest"},
+            },
+        )
+
+        with patch(
+            "qiskit_ibm_runtime.sampler.estimate_sampler_usage",
+            return_value=sentinel.usage_estimate,
+        ) as estimate_usage:
+            result = sampler.estimate_usage([self.circuit], shots=123)
+
+        self.assertIs(result, sentinel.usage_estimate)
+        estimate_usage.assert_called_once()
+        pubs, estimate_backend, options = estimate_usage.call_args.args
+        self.assertEqual(len(pubs), 1)
+        self.assertIsInstance(pubs[0], SamplerPub)
+        self.assertEqual(pubs[0].shots, 123)
+        self.assertIs(estimate_backend, backend)
+        self.assertEqual(options["default_shots"], 321)
+        self.assertEqual(options["image"], "example/custom:latest")
+        backend.service._run.assert_not_called()
+
+    def test_estimate_usage_runs_sampler_pub_validation(self):
+        """Usage estimation applies the same PUB validation as submission."""
+        backend = get_mocked_backend()
+        sampler = SamplerV2(mode=backend)
+        circuit = QuantumCircuit(QuantumRegister(2), ClassicalRegister(0))
+
+        with patch("qiskit_ibm_runtime.sampler.estimate_sampler_usage") as estimate_usage:
+            with self.assertRaisesRegex(ValueError, "Classical register .* is of size 0"):
+                sampler.estimate_usage([circuit])
+
+        estimate_usage.assert_not_called()
+        backend.service._run.assert_not_called()
+
+    def test_estimate_usage_computes_locally_without_service_posts(self):
+        """A complete local estimate never enters job or session creation paths."""
+        backend = get_mocked_backend()
+        circuit = QuantumCircuit(1, 1)
+        circuit.x(0)
+        circuit.measure(0, 0)
+        isa_circuit = transpile(circuit, backend)
+
+        estimate = SamplerV2(mode=backend).estimate_usage([isa_circuit], shots=10)
+
+        self.assertGreater(estimate.quantum_seconds, 0)
+        backend.service._run.assert_not_called()
+        backend.service._get_api_client.return_value.create_session.assert_not_called()
+
+    def test_estimate_usage_never_submits_job_or_execution_mode(self):
+        """Estimation does not invoke job, batch, or session submission paths."""
+        backend = get_mocked_backend()
+
+        for mode in (backend, get_mocked_batch(backend), get_mocked_session(backend)):
+            with self.subTest(mode=type(mode).__name__):
+                sampler = SamplerV2(mode=mode)
+                with patch(
+                    "qiskit_ibm_runtime.sampler.estimate_sampler_usage",
+                    return_value=sentinel.usage_estimate,
+                ):
+                    sampler.estimate_usage([self.circuit], shots=10)
+
+                if mode is not backend:
+                    mode._run.assert_not_called()
+                backend.service._run.assert_not_called()
+                backend.service._get_api_client.return_value.create_session.assert_not_called()
+
     @data(
         {"resilience_level": 1},
         {"resilience": {"zne_mitigation": True}},
@@ -122,6 +195,16 @@ class TestSamplerV2(IBMTestCase):
             "Dynamical decoupling currently cannot be used with dynamic circuits",
         ):
             inst.run(in_pubs)
+
+        with patch("qiskit_ibm_runtime.sampler.estimate_sampler_usage") as estimate_usage:
+            with self.assertRaisesRegex(
+                IBMInputValueError,
+                "Dynamical decoupling currently cannot be used with dynamic circuits",
+            ):
+                inst.estimate_usage(in_pubs)
+
+        estimate_usage.assert_not_called()
+        backend.service._run.assert_not_called()
 
     def test_run_default_options(self):
         """Test run using default options."""

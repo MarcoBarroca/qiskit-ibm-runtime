@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import asdict, replace
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from qiskit.providers.backend import BackendV2
 
@@ -137,24 +137,10 @@ class BasePrimitiveV2(ABC, Generic[OptionsT]):
         from .qiskit_runtime_service import QiskitRuntimeService
 
         primitive_inputs = {"pubs": pubs}
-        options_dict = asdict(self.options)
-        self._validate_options(options_dict)
-        primitive_options = self._options_class._get_program_inputs(options_dict)
+        primitive_options, runtime_options = self._resolve_options()
         primitive_inputs.update(primitive_options)
-        runtime_options = self._options_class._get_runtime_options(options_dict)
 
-        validate_no_dd_with_dynamic_circuits([pub.circuit for pub in pubs], self.options)
-        calibration_id = None
-        if self._backend:
-            if not is_simulator(self._backend):
-                validate_rzz_pubs(pubs)
-            for pub in pubs:
-                if getattr(self._backend, "target", None) and not is_simulator(self._backend):
-                    validate_isa_circuits([pub.circuit], self._backend.target)
-
-                if isinstance(self._backend, IBMBackend):
-                    self._backend.check_faulty(pub.circuit)
-            calibration_id = getattr(self._backend, "calibration_id", None)
+        calibration_id = self._validate_pubs(pubs)
 
         logger.info("Submitting job using options %s", primitive_options)
 
@@ -195,6 +181,53 @@ class BasePrimitiveV2(ABC, Generic[OptionsT]):
             inputs=primitive_inputs,
             calibration_id=calibration_id,
         )
+
+    def _resolve_options(self) -> tuple[dict, dict]:
+        """Resolve primitive and runtime options exactly as for submission."""
+        options_dict = asdict(self.options)
+        self._validate_options(options_dict)
+        return (
+            self._options_class._get_program_inputs(options_dict),
+            self._options_class._get_runtime_options(options_dict),
+        )
+
+    def _validate_estimation_inputs(
+        self, pubs: list[EstimatorPub] | list[SamplerPub]
+    ) -> dict[str, Any]:
+        """Validate estimation inputs and return submission-resolved primitive options."""
+        primitive_options, runtime_options = self._resolve_options()
+        self._validate_pubs(pubs)
+
+        estimation_options = dict(primitive_options.get("options", {}))
+        if "resilience_level" in primitive_options:
+            estimation_options["resilience_level"] = primitive_options["resilience_level"]
+        if image := runtime_options.get("image"):
+            estimation_options["image"] = image
+        return estimation_options
+
+    def _validate_pubs(self, pubs: list[EstimatorPub] | list[SamplerPub]) -> str | None:
+        """Validate PUBs against primitive and backend constraints.
+
+        Returns:
+            Calibration identifier associated with the backend, if present.
+        """
+        # Use a runtime import to avoid making the base module depend on IBMBackend at import time.
+        from .ibm_backend import IBMBackend
+
+        validate_no_dd_with_dynamic_circuits([pub.circuit for pub in pubs], self.options)
+        calibration_id = None
+        if self._backend:
+            if not is_simulator(self._backend):
+                validate_rzz_pubs(pubs)
+            for pub in pubs:
+                if getattr(self._backend, "target", None) and not is_simulator(self._backend):
+                    validate_isa_circuits([pub.circuit], self._backend.target)
+
+                if isinstance(self._backend, IBMBackend):
+                    self._backend.check_faulty(pub.circuit)
+            calibration_id = getattr(self._backend, "calibration_id", None)
+
+        return calibration_id
 
     @property
     def mode(self) -> Session | Batch | None:

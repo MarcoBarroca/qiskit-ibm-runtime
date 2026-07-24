@@ -12,6 +12,8 @@
 
 """Tests for estimator class."""
 
+from unittest.mock import patch, sentinel
+
 import numpy as np
 from ddt import data, ddt, unpack
 from qiskit import QuantumCircuit, transpile
@@ -64,6 +66,42 @@ class TestEstimatorV2(IBMTestCase):
             param_values_array = list(a_pub_param.parameter_values.data.values())
             a_pub_param_values = param_values_array[0] if param_values_array else param_values_array
             np.testing.assert_allclose(a_pub_param_values, an_input_params)
+
+    def test_estimate_usage_coerces_without_submitting(self):
+        """Usage estimation coerces inputs without submitting a runtime job."""
+        backend = get_mocked_backend()
+        circuit = QuantumCircuit(1)
+        estimator = EstimatorV2(mode=backend)
+
+        with patch(
+            "qiskit_ibm_runtime.estimator.estimate_estimator_usage",
+            return_value=sentinel.usage_estimate,
+        ) as estimate_usage:
+            result = estimator.estimate_usage([(circuit, "Z")], precision=0.125)
+
+        self.assertIs(result, sentinel.usage_estimate)
+        estimate_usage.assert_called_once()
+        pubs, estimate_backend, options = estimate_usage.call_args.args
+        self.assertEqual(len(pubs), 1)
+        self.assertIsInstance(pubs[0], EstimatorPub)
+        self.assertEqual(pubs[0].precision, 0.125)
+        self.assertIs(estimate_backend, backend)
+        self.assertEqual(options, {})
+        backend.service._run.assert_not_called()
+
+    def test_estimate_usage_runs_estimator_pub_validation(self):
+        """Usage estimation applies the same PUB validation as submission."""
+        backend = get_mocked_backend()
+        estimator = EstimatorV2(mode=backend)
+
+        with patch("qiskit_ibm_runtime.estimator.estimate_estimator_usage") as estimate_usage:
+            with self.assertRaisesRegex(
+                ValueError, "The precision value must be strictly greater than 0"
+            ):
+                estimator.estimate_usage([(QuantumCircuit(1), "Z")], precision=0)
+
+        estimate_usage.assert_not_called()
+        backend.service._run.assert_not_called()
 
     def test_unsupported_values_for_estimator_options(self):
         """Test exception when options levels are not supported."""

@@ -207,6 +207,7 @@ from .qiskit_runtime_service import (
 from .ibm_backend import IBMBackend
 from .runtime_job_v2 import RuntimeJobV2
 from .runtime_options import RuntimeOptions
+from .usage_estimation import UsageEstimate, UsageEstimateBreakdown
 from .json import RuntimeEncoder, RuntimeDecoder
 from .session import Session
 from .batch import Batch

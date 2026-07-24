@@ -22,6 +22,7 @@ from qiskit.primitives.containers.sampler_pub import SamplerPub
 
 from .base_primitive import BasePrimitiveV2
 from .options import SamplerOptions
+from .usage_estimation import estimate_sampler_usage
 from .utils import validate_classical_registers
 from .utils.deprecation import issue_deprecation_msg
 
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
     from .batch import Batch
     from .runtime_job_v2 import RuntimeJobV2
     from .session import Session
+    from .usage_estimation import UsageEstimate
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +107,35 @@ class SamplerV2(BasePrimitiveV2[SamplerOptions], Sampler, BaseSamplerV2):
         Raises:
             ValueError: Invalid arguments are given.
         """
+        coerced_pubs = self._coerce_pubs(pubs, shots)
+
+        return self._run(coerced_pubs)
+
+    def estimate_usage(
+        self, pubs: Iterable[SamplerPubLike], *, shots: int | None = None
+    ) -> UsageEstimate:
+        """Estimate the QPU usage for a sampler workload without submitting it.
+
+        Args:
+            pubs: An iterable of pub-like objects. For example, a list of circuits
+                or tuples ``(circuit, parameter_values)``.
+            shots: The total number of shots to sample for each sampler pub that does
+                not specify its own shots. If ``None``, the primitive's default
+                shots value will be used.
+
+        Returns:
+            Estimated QPU usage for the complete workload.
+
+        Raises:
+            ValueError: Invalid arguments are given or the workload cannot be estimated.
+        """
+        coerced_pubs = self._coerce_pubs(pubs, shots)
+        options = self._validate_estimation_inputs(coerced_pubs)
+        return estimate_sampler_usage(coerced_pubs, self._backend, options)
+
+    @staticmethod
+    def _coerce_pubs(pubs: Iterable[SamplerPubLike], shots: int | None = None) -> list[SamplerPub]:
+        """Coerce and validate sampler PUBs."""
         coerced_pubs = [SamplerPub.coerce(pub, shots) for pub in pubs]
 
         if len({pub.shots for pub in coerced_pubs}) > 1:
@@ -113,12 +144,11 @@ class SamplerV2(BasePrimitiveV2[SamplerOptions], Sampler, BaseSamplerV2):
                 version="0.48.0",
                 remedy="Submit one job for each desired shot count instead. "
                 "To reduce overhead, Consider submitting these jobs inside a Batch execution mode.",
-                stacklevel=2,
+                stacklevel=3,
             )
 
         validate_classical_registers(coerced_pubs)
-
-        return self._run(coerced_pubs)
+        return coerced_pubs
 
     def _validate_options(self, options: dict) -> None:
         """Validate that primitive inputs (options) are valid.

@@ -22,6 +22,7 @@ from qiskit.primitives.containers.estimator_pub import EstimatorPub
 
 from .base_primitive import BasePrimitiveV2
 from .options.estimator_options import EstimatorOptions
+from .usage_estimation import estimate_estimator_usage
 from .utils import validate_estimator_pubs
 from .utils.deprecation import issue_deprecation_msg
 
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
     from .batch import Batch
     from .runtime_job_v2 import RuntimeJobV2
     from .session import Session
+    from .usage_estimation import UsageEstimate
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +145,37 @@ class EstimatorV2(BasePrimitiveV2[EstimatorOptions], Estimator, BaseEstimatorV2)
         Raises:
             ValueError: if precision value is not strictly greater than 0.
         """
+        coerced_pubs = self._coerce_pubs(pubs, precision)
+        return self._run(coerced_pubs)
+
+    def estimate_usage(
+        self, pubs: Iterable[EstimatorPubLike], *, precision: float | None = None
+    ) -> UsageEstimate:
+        """Estimate the QPU usage for an estimator workload without submitting it.
+
+        Args:
+            pubs: An iterable of pub-like (primitive unified bloc) objects, such as
+                tuples ``(circuit, observables)`` or ``(circuit, observables, parameter_values)``.
+            precision: The target precision for expectation value estimates of each
+                estimator PUB that does not specify its own precision. If ``None``,
+                the estimator's default precision value will be used.
+
+        Returns:
+            Estimated QPU usage for the complete workload.
+
+        Raises:
+            ValueError: If precision is not strictly greater than zero, the PUBs are
+                invalid, or the workload cannot be estimated.
+        """
+        coerced_pubs = self._coerce_pubs(pubs, precision)
+        options = self._validate_estimation_inputs(coerced_pubs)
+        return estimate_estimator_usage(coerced_pubs, self._backend, options)
+
+    @staticmethod
+    def _coerce_pubs(
+        pubs: Iterable[EstimatorPubLike], precision: float | None = None
+    ) -> list[EstimatorPub]:
+        """Coerce and validate estimator PUBs."""
         if precision is not None:
             if precision <= 0:
                 raise ValueError("The precision value must be strictly greater than 0.")
@@ -154,11 +187,11 @@ class EstimatorV2(BasePrimitiveV2[EstimatorOptions], Estimator, BaseEstimatorV2)
                 version="0.48.0",
                 remedy="Submit one job for each desired precision instead. "
                 "To reduce overhead, Consider submitting these jobs inside a Batch execution mode.",
-                stacklevel=2,
+                stacklevel=3,
             )
 
         validate_estimator_pubs(coerced_pubs)
-        return self._run(coerced_pubs)
+        return coerced_pubs
 
     def _validate_options(self, options: dict) -> None:
         """Validate that primitive inputs (options) are valid.

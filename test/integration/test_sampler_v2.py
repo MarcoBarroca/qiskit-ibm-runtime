@@ -12,6 +12,7 @@
 
 """Tests for Sampler V2 (non-wrapper and optionally also wrapper)."""
 
+import os
 import unittest
 
 import numpy as np
@@ -76,6 +77,29 @@ class TestSampler(IBMIntegrationTestCase):
         self._cases.append(
             (pqc2, [0, 1, 2, 3, 4, 5, 6, 7], {0: 1898, 1: 6864, 2: 928, 3: 311})
         )  # case 6
+
+    @unittest.skipUnless(
+        os.getenv("QISKIT_IBM_RUNTIME_COMPARE_USAGE_ESTIMATE") == "1",
+        "Set QISKIT_IBM_RUNTIME_COMPARE_USAGE_ESTIMATE=1 to submit the comparison workload.",
+    )
+    def test_pre_submission_usage_comparison(self):
+        """Expose local, service-estimated, and actual usage for an opt-in comparison."""
+        sampler = Sampler(mode=self._backend)
+        local_estimate = sampler.estimate_usage([self._isa_bell], shots=100)
+
+        job = sampler.run([self._isa_bell], shots=100)
+        job.result()
+        service_estimate = job.usage_estimation["quantum_seconds"]
+        actual_usage = job.usage()
+
+        comparison = {
+            "local_quantum_seconds": local_estimate.quantum_seconds,
+            "service_quantum_seconds": service_estimate,
+            "actual_quantum_seconds": actual_usage,
+        }
+        for value in comparison.values():
+            self.assertIsInstance(value, (float, int))
+            self.assertGreaterEqual(value, 0)
 
     @run_configured_sampler_implementations
     def test_sampler_run(self, sampler_cls):
